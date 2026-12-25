@@ -688,3 +688,35 @@ L9623（id 589）「嗯，听说从凌晨起就一直下得很大。」→「嗯
 【产物】cnpatch_txt.bin 5,879,890 字节
   SHA-256 19fc9b1ddcfc623dac0129a553dbbbb686b79ff8f6c8648fb4ca0a00dcbe94a8
 【文档】docs/DOCX_REVIEW_20261210.md 已同步更新为 166 行版本。
+
+
+三十八、v1.28（2026-12-26）回想（BACK LOG）空白行修复
+【问题来源】用户提交《纠错核对记录2》（6 张 BACK LOG 截图 + 批注「游戏中间出现了没有文本的空行」）。
+  空白行位置：6585、6605、25039、25041、25043、25048 六句之后（均为相邻 ids 之间多出一条可选中的空行）。
+【静态取证】
+  · 6 句日文原文全部包含「マエジー」（前岛仔昵称）；当次会话 msglog 119 条里含 マエジー 的恰为
+    25039 / 25041 / 25043 / 25048 四条，与 4 个空白一一对应（另 2 个来自更早的回想历史）。
+  · 解 v1.27 的 cnpatch_txt.bin（按 corpus id 对照）：恰好 89 条记录的 value 以 01 01 结尾
+    （其余 44,049 条均为单个 01）；这 89 条即 corrections_all.json 中 new 带尾部 \x01 的条目
+    （src=DOCX1，来自 v1.26 第二轮昵称统一 apply_docx2.py：decode 时未剥掉句末 0x01，
+    build_patch2.py 又统一追加 0x01）。全表控制字节只有 0x03 (103,638) / 0x0A (10,863) /
+    0x01 (44,227 = 44,138 + 89)；原始 corpus key 内嵌 0x01 = 0。
+  · 机理：capture_text 只剥 value 末尾一个 0x01，拷贝正文后以 0x03 补齐到原长、末尾放 0x01，
+    于是内存里是「译文 + 0x01 + 0x03… + 0x01」；cnpatch.c 注释已指出行中 0x01 会让引擎当成
+    「文本结束」，剩余 0x03 段成为空节点进入回想。
+【修复】
+  · corrections_all.json：89 条 new 去掉尾部 \x01（备份 corrections_all.json.bak_v128_prestrip）。
+  · build_patch2.py：编码前自动 strip 尾部 \x01；断言译文内不得含 \x01/\x05、value 只准以单个 01 结尾。
+  · 重建 work/p5/build_corr_v128/cnpatch_txt.bin：5,879,801 字节
+    SHA-256 aa753cd7cf05974756c5fb570b8d990682bcef601f1065e8f9e16f82a7443577；
+    44,138 条 / overflow 0 / missing 1 / tunnel 3,083（uni 9c27735f 未变）；
+    与 v1.27 逐记录比对：恰好 89 条变化、全部 vl -1；尾部 01 直方图 {1: 44,138}，内嵌 01 = 0。
+  · cnpatch.dll（1761d91d）与 cnpatch_uni.bin 未变。
+【实机验证（2026-12-26 03:34–03:42，隔离存档）】
+  · Vmreg 整目录备份 savebak8_20261226_blankfix（35 文件 MANIFEST）；原目录改名隔离，用副本当工作目录。
+  · 启动 Kimiita.exe → 标题点中央 → 続きから → page2 点 vmr00017（2026/12/26 00:12）→ ロードしますか？はい。
+  · msglog 映射 id 显示读档第一句为 24934；PostMessage 点击推进到 25044（约 53 秒 / 150 次点击）。
+  · 右键 → バックログ：25039→25040、25041→25042、25043→25044 连续显示，无空白行
+    （截图 work/p5/v128_08_backlog.jpg、v128_09_backlog_up.jpg；msglog 副本 msglog_v128_verify.bin 114 条）。
+  · 测完强制结束进程；隔离目录删除、原 Vmreg 恢复，35 文件 sha256sum -c 全部 OK（用户存档逐字节未变）。
+【文档】work/p5/docx2_blank_backlog_FINDINGS.md（根因/验证完整记录）；docs/BACKLOG_BLANK_FIX_20261226.md。

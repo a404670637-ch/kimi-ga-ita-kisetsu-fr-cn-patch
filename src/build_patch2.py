@@ -174,7 +174,7 @@ def encode_name(s):
         out += struct.pack(">H", tmap[ch])
     return bytes(out)
 
-recs, overflow, missing, np_dropped = [], [], [], []
+recs, overflow, missing, np_dropped, quote_skip = [], [], [], [], []
 for r in corpus:
     rid = r["id"]
     zh = trans.get(rid)
@@ -190,6 +190,14 @@ for r in corpus:
     npz = map_np(jnp)
     np_full = b"\x81\x79" + encode_name(npz) + b"\x81\x7a" if npz else b""
     _zh = zh
+    if _zh.endswith("\x01"):
+        # v1.28: corrections written from a decode() that kept the script
+        # terminator ended up with "zh + \x01", and the builder appended a
+        # second \x01 -> the engine saw an embedded terminator and pushed an
+        # empty BACK LOG node after the line (89 records, docx2 blank rows).
+        _zh = _zh[:-1]
+    if "\x01" in _zh or "\x05" in _zh:
+        raise SystemExit("control byte inside zh, id=%s: %r" % (rid, _zh))
     if _zh.startswith("【"):
         _e = _zh.find("】")
         if _e > 0: _zh = _zh[_e+1:]
@@ -204,6 +212,9 @@ for r in corpus:
     recs.append((key, bytes(enc) + b"\x01"))
 
 recs.sort(key=lambda kv: kv[0])
+_bad01 = [k for k, v in recs if b"\x01" in v[:-1] or v[-1:] != b"\x01"]
+if _bad01:
+    raise SystemExit("value with bad 0x01 layout: %d records" % len(_bad01))
 
 os.makedirs(OUTDIR, exist_ok=True)
 blob = bytearray(); offsets = []
@@ -218,8 +229,8 @@ with open(os.path.join(OUTDIR, "cnpatch_uni.bin"), "wb") as f:
     f.write(b"CNUN"); f.write(struct.pack("<I", len(tmap)))
     for ch, code in sorted(tmap.items(), key=lambda kv: kv[1]):
         f.write(struct.pack("<HI", code, ord(ch)))
-print("records:", len(recs), "overflow:", len(overflow), "missing:", len(missing), "np_dropped:", len(np_dropped), "tunnel:", len(tmap))
-json.dump({"records": len(recs), "overflow": overflow, "missing": missing, "np_dropped": np_dropped,
+print("records:", len(recs), "overflow:", len(overflow), "missing:", len(missing), "np_dropped:", len(np_dropped), "quote_skip:", len(quote_skip), "tunnel:", len(tmap))
+json.dump({"records": len(recs), "overflow": overflow, "missing": missing, "np_dropped": np_dropped, "quote_skip": quote_skip,
            "txt_bytes": os.path.getsize(os.path.join(OUTDIR, "cnpatch_txt.bin")),
            "uni_bytes": os.path.getsize(os.path.join(OUTDIR, "cnpatch_uni.bin"))},
           open(os.path.join(BASE, "p5", "build_report.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
